@@ -91,23 +91,14 @@ pub struct Playing {
 /// engine rather than take the daemon down with it. The caller falls back to the
 /// synthetic schema and says so.
 pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
-    let yaml = mind?.read("projection.yaml")?;
-    // ChatML, so the schema's `kind: template` items resolve to the right
-    // structural-token strings at parse time. The model is a ChatML family
-    // member; a mismatch here produces a schema whose glue markers are wrong in
-    // a way nothing checks.
-    let dialect = DialectType::ChatML.dialect();
-    let builder = match Builder::from_yaml_with_vars_and_dialect(
-        &yaml,
-        &[("workspace", world_name)],
-        Some(&dialect),
-    ) {
-        Ok(b) => b,
+    let mind = mind?;
+    let yaml = mind.read("projection.yaml")?;
+    let mut builder = match parse(mind, &yaml, world_name) {
+        Ok(builder) => builder,
         Err(e) => {
             tracing::error!(
-                "projection schema {} failed to parse: {e:#} — falling back to a schema \
-                 that cannot gather",
-                "projection.yaml"
+                "projection schema projection.yaml: {e} — falling back to a schema that cannot \
+                 gather"
             );
             return None;
         }
@@ -116,20 +107,7 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
     // Nobody's dreams until a conversation says whose — see [`dreams::close`].
     // Here, the one place the schema is built, so every conversation opened on
     // it — an ingest, a life episode, a probe — starts closed.
-    let mut builder = builder;
     dreams::close(&mut builder);
-
-    // What a spot nothing fills reads is a file of the mind's, like the
-    // members of its collections. Each ends in one blank line, whatever its
-    // file ends in, as what fills it does.
-    let blank = |path: &str| Some(format!("{}\n\n", mind?.read(path)?.trim_end()));
-    if let Err(e) = builder.read_blanks(blank) {
-        tracing::error!(
-            "projection schema projection.yaml: {e:#} — falling back to a schema that cannot \
-             gather"
-        );
-        return None;
-    }
 
     let (layer, group) = live_target(&builder)?;
     let talk = talk_target(&builder);
@@ -164,6 +142,31 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
         playing,
         prelude,
     })
+}
+
+/// The schema `yaml` of `mind`, with what its views read while nothing fills them.
+fn parse(mind: &MindFiles, yaml: &str, world_name: &str) -> Result<Builder, String> {
+    // ChatML, so the schema's `kind: template` items resolve to the right
+    // structural-token strings at parse time. The model is a ChatML family
+    // member; a mismatch here produces a schema whose glue markers are wrong in
+    // a way nothing checks.
+    let dialect = DialectType::ChatML.dialect();
+    let vars = [("workspace", world_name)];
+    let mut builder = Builder::from_yaml_with_vars_and_dialect(yaml, &vars, Some(&dialect))
+        .map_err(|e| format!("{e:#}"))?;
+    // What a spot nothing fills reads is a file of the mind's, like the
+    // members of its collections. Each ends in one blank line, whatever its
+    // file ends in, as what fills it does.
+    let blank = |path: &str| Some(format!("{}\n\n", mind.read(path)?.trim_end()));
+    builder.read_blanks(blank).map_err(|e| format!("{e:#}"))?;
+    Ok(builder)
+}
+
+/// Why no character could think under the schema of `mind`: what [`build`] would refuse
+/// it for. `None` for one it takes, and for a mind that has none.
+pub fn fault(mind: &MindFiles) -> Option<String> {
+    let yaml = mind.read("projection.yaml")?;
+    parse(mind, &yaml, "world").err()
 }
 
 /// The [`PLAYING_LAYER`] layer's group that selects by birth. A layer of that
@@ -623,6 +626,7 @@ mod tests {
         std::fs::write(dir.path().join("projection.yaml"), yaml).unwrap();
         let built = || build(Some(&MindFiles::folder(dir.path())), "world");
         assert!(built().is_none());
+        assert!(fault(&MindFiles::folder(dir.path())).is_some());
         std::fs::create_dir(dir.path().join("view")).unwrap();
         let says = |text: &str| {
             std::fs::write(dir.path().join("view/now.md"), text).unwrap();

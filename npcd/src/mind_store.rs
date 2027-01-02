@@ -13,9 +13,14 @@ use std::sync::Arc;
 
 use candle_conversation::persistence::SharedSubstrate;
 use substrate_git::Store;
-use zend_vfs::{BranchName, ObjectDb, Oid, RefName, RemoteName, Repo, ORIGIN};
+use zend_vfs::{BranchName, LogRange, ObjectDb, Oid, RefName, RemoteName, Repo, Rev, ORIGIN};
 
+use crate::engine::schema;
 use crate::mind::files::MindFiles;
+
+/// How many commits behind its branch's the mind is looked for in one whose schema can be
+/// read.
+const BACK: usize = 50;
 
 /// Which repository and branch the mind is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,14 +52,32 @@ pub fn from_log(
 
 /// The files at the branch's commit as the store `repo` holds it as the
 /// record, or `None` when it holds none.
+///
+/// **A commit whose schema cannot be read is passed over, and the newest before it that
+/// can is the mind.** Under no schema a character has neither its guides nor its view nor
+/// its journal, and acts on as if it had: what is pushed in error is said in the log and
+/// changes nothing.
 pub fn at_record(repo: &Repo, source: &MindSource) -> anyhow::Result<Option<Arc<MindFiles>>> {
-    let tip: Option<Oid> = record_tip(repo, source)?;
-    tip.map(|tip| MindFiles::at_commit(repo, &tip).map(Arc::new))
-        .transpose()
+    let Some(tip) = record_tip(repo, source)? else {
+        return Ok(None);
+    };
+    let held = MindFiles::at_commit(repo, &tip)?;
+    let Some(fault) = schema::fault(&held) else {
+        return Ok(Some(Arc::new(held)));
+    };
+    tracing::error!(commit = %tip, "mind: NOT TAKEN, its projection.yaml cannot be read: {fault}");
+    for older in repo.log(&LogRange::of(Rev::Oid(tip)), BACK)?.iter().skip(1) {
+        let files = MindFiles::at_commit(repo, &older.oid)?;
+        if schema::fault(&files).is_none() {
+            tracing::error!(commit = %older.oid, "mind: the newest commit that can be read is used in its place");
+            return Ok(Some(Arc::new(files)));
+        }
+    }
+    anyhow::bail!("none of the mind's last {BACK} commits has a projection.yaml that can be read")
 }
 
 /// [`at_record`], when that is another commit than the one `held` was read at:
-/// `None` when the mind has not moved since.
+/// `None` when the mind has not moved since, or only to what cannot be read.
 pub fn moved(
     repo: &Repo,
     source: &MindSource,
@@ -63,7 +86,8 @@ pub fn moved(
     let tip = record_tip(repo, source)?;
     match tip.as_ref() == held.and_then(MindFiles::commit) {
         true => Ok(None),
-        false => at_record(repo, source),
+        false => Ok(at_record(repo, source)?
+            .filter(|files| files.commit() != held.and_then(MindFiles::commit))),
     }
 }
 
@@ -79,6 +103,10 @@ mod tests {
     use candle_conversation::substrate::Substrate;
     use std::path::Path;
     use std::process::Command;
+
+    /// The least a schema can say and be read.
+    const SCHEMA: &str = "system_prompt:\n  items:\n    - kind: section\n      id: frame\n      \
+                          content: hello\nlayers: []\n";
 
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
@@ -102,7 +130,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mind = tmp.path().join("mind");
         std::fs::create_dir_all(mind.join("layers/eras")).unwrap();
-        std::fs::write(mind.join("projection.yaml"), "layers: []\n").unwrap();
+        std::fs::write(mind.join("projection.yaml"), SCHEMA).unwrap();
         std::fs::write(mind.join("layers/eras/first.md"), "# First\n").unwrap();
         git(&mind, &["init", "-q", "-b", "main"]);
         git(&mind, &["add", "-A"]);
@@ -125,7 +153,7 @@ mod tests {
         assert_eq!(db.name(), "battle-mind");
         assert_eq!(
             files.read("projection.yaml").as_deref(),
-            Some("layers: []\n")
+            Some(SCHEMA)
         );
         assert!(files.is_file("layers/eras/first.md"));
         assert!(files.folder_root().is_none());
@@ -143,13 +171,48 @@ mod tests {
         let moved = |held: Option<&MindFiles>| moved(store.repo(), &source, held).unwrap();
         assert!(moved(Some(&files)).is_none());
         assert!(moved(None).is_some());
-        std::fs::write(mind.join("projection.yaml"), "layers: [x]\n").unwrap();
+        std::fs::write(mind.join("layers/eras/first.md"), "# The first\n").unwrap();
         git(&mind, &["commit", "-q", "-a", "-m", "more"]);
         let tip = MindFiles::at_commit(
             &Repo::open(&mind).unwrap(),
             &Oid::parse(&head(&mind)).unwrap(),
         );
         assert!(moved(Some(&tip.unwrap())).is_some());
+    }
+
+    /// **A schema pushed in error changes nothing**: the newest commit whose schema can be
+    /// read is the mind, for who starts now and for who holds it, until one that can is pushed.
+    #[test]
+    fn a_commit_whose_schema_cannot_be_read_is_passed_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mind = tmp.path();
+        git(mind, &["init", "-q", "-b", "main"]);
+        let source = MindSource {
+            name: "battle-mind".into(),
+            branch: "main".into(),
+        };
+        let push = |yaml: &str| {
+            std::fs::write(mind.join("projection.yaml"), yaml).unwrap();
+            git(mind, &["add", "-A"]);
+            git(mind, &["commit", "-q", "-m", "mind"]);
+            git(mind, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            Oid::parse(&head(mind)).unwrap()
+        };
+        let repo = Repo::open(mind).unwrap();
+        let bad = push("layers: [x]\n");
+        assert!(at_record(&repo, &source).is_err(), "no commit can be read");
+        let good = push(SCHEMA);
+        let held = at_record(&repo, &source).unwrap().unwrap();
+        assert_eq!(held.commit(), Some(&good));
+
+        let worse = push("layers: [x, y]\n");
+        assert!(worse != bad && moved(&repo, &source, Some(&held)).unwrap().is_none());
+        let started = at_record(&repo, &source).unwrap().unwrap();
+        assert_eq!(started.commit(), Some(&good));
+
+        let mended = push(&format!("{SCHEMA}# mended\n"));
+        let now = moved(&repo, &source, Some(&held)).unwrap().unwrap();
+        assert_eq!(now.commit(), Some(&mended));
     }
 
     fn head(dir: &Path) -> String {
